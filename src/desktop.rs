@@ -3,8 +3,8 @@ use crate::dock::{AppId, Dock};
 use crate::start_menu::{StartMenu, StartMenuAction, StartMenuHost};
 use chrono::Local;
 use gpui::{
-    Bounds, Context, Entity, MouseButton, ObjectFit, Pixels, Point, Render, Window, deferred, div,
-    img, point, prelude::*, px, rgb, rgba, size,
+    Bounds, Context, Entity, MouseButton, ObjectFit, Pixels, Point, Render, Size, Window, deferred,
+    div, img, point, prelude::*, px, rgb, rgba, size,
 };
 use std::{path::PathBuf, time::Duration, time::Instant};
 
@@ -14,6 +14,8 @@ pub struct DesktopCanvas {
     start_menu: StartMenu,
     show_about: bool,
     about_minimized: bool,
+    about_maximized: bool,
+    about_prev_pos: Option<Point<Pixels>>,
     about_min_anim: f32,
     about_last_frame: Option<Instant>,
     about_pos: Point<Pixels>,
@@ -55,6 +57,7 @@ impl DesktopCanvas {
         // Create AboutView and give it callbacks to close, minimize, and drag on DesktopCanvas
         let close_entity = cx.entity().clone();
         let min_entity = cx.entity().clone();
+        let max_entity = cx.entity().clone();
         let drag_entity = cx.entity().clone();
         let about_view = cx.new(|_| {
             AboutView::new(
@@ -63,6 +66,8 @@ impl DesktopCanvas {
                     close_entity.update(cx, |desktop, cx| {
                         desktop.show_about = false;
                         desktop.about_minimized = false;
+                        desktop.about_maximized = false;
+                        desktop.about_prev_pos = None;
                         desktop.about_min_anim = 1.0;
                         desktop.about_last_frame = None;
                         desktop.dragging_offset = None;
@@ -77,13 +82,36 @@ impl DesktopCanvas {
                         cx.notify();
                     });
                 },
-                // 2c. on_drag_start
+                move |is_maximized, window, cx| {
+                    let viewport = window.viewport_size();
+                    let bar_height = Self::bar_height(window);
+                    max_entity.update(cx, |desktop, cx| {
+                        desktop.about_maximized = is_maximized;
+                        desktop.dragging_offset = None;
+                        if is_maximized {
+                            desktop.about_prev_pos = Some(desktop.about_pos);
+                            desktop.about_pos = point(px(0.0), bar_height);
+                        } else if let Some(prev) = desktop.about_prev_pos.take() {
+                            desktop.about_pos = prev;
+                        } else {
+                            let win_size = Self::about_normal_size(viewport);
+                            desktop.about_pos = point(
+                                (viewport.width - win_size.width) * 0.5,
+                                ((viewport.height - win_size.height) * 0.5).max(bar_height),
+                            );
+                        }
+                        cx.notify();
+                    });
+                },
+                // 2d. on_drag_start
                 move |ev, _window, cx| {
                     drag_entity.update(cx, |desktop, _cx| {
-                        desktop.dragging_offset = Some(point(
-                            ev.position.x - desktop.about_pos.x,
-                            ev.position.y - desktop.about_pos.y,
-                        ));
+                        if !desktop.about_maximized {
+                            desktop.dragging_offset = Some(point(
+                                ev.position.x - desktop.about_pos.x,
+                                ev.position.y - desktop.about_pos.y,
+                            ));
+                        }
                     });
                 },
             )
@@ -95,6 +123,8 @@ impl DesktopCanvas {
             start_menu: StartMenu::new(),
             show_about: false,
             about_minimized: false, // 1. Initialized field
+            about_maximized: false,
+            about_prev_pos: None,
             about_min_anim: 1.0,
             about_last_frame: None,
             about_pos: point(px(300.0), px(200.0)),
@@ -110,6 +140,21 @@ impl DesktopCanvas {
 
     fn bar_height(window: &Window) -> gpui::Pixels {
         (window.viewport_size().height * 0.022).clamp(px(26.0), px(40.0))
+    }
+
+    fn about_normal_size(viewport: Size<Pixels>) -> Size<Pixels> {
+        size(
+            (viewport.width * 0.45).clamp(px(520.0), px(960.0)),
+            (viewport.height * 0.55).clamp(px(420.0), px(760.0)),
+        )
+    }
+
+    fn about_current_size(&self, viewport: Size<Pixels>, bar_height: Pixels) -> Size<Pixels> {
+        if self.about_maximized {
+            size(viewport.width, viewport.height - bar_height)
+        } else {
+            Self::about_normal_size(viewport)
+        }
     }
 
     fn render_menu_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -186,6 +231,7 @@ impl Render for DesktopCanvas {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bar_height = Self::bar_height(window);
         let viewport = window.viewport_size();
+        let about_size = self.about_current_size(viewport, bar_height);
 
         // Sync running state and collect open window bounds for dock intellihide
         self.dock.set_running(AppId::About, self.show_about);
@@ -193,7 +239,7 @@ impl Render for DesktopCanvas {
         if self.show_about && !self.about_minimized {
             open_window_rects.push(Bounds {
                 origin: self.about_pos,
-                size: size(px(420.0), px(320.0)),
+                size: about_size,
             });
         }
         let target = if self.about_minimized { 1.0 } else { 0.0 };
@@ -305,13 +351,10 @@ impl Render for DesktopCanvas {
                     1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
                 };
 
-                let win_w = px(420.0);
-                let win_h = px(320.0);
-
                 // Shrink down to 10% size at bottom-center of the dock
                 let scale = 1.0 - 0.9 * eased;
-                let scaled_w = win_w * scale;
-                let scaled_h = win_h * scale;
+                let scaled_w = about_size.width * scale;
+                let scaled_h = about_size.height * scale;
 
                 let dock_target_x = viewport.width * 0.5 - scaled_w * 0.5;
                 let dock_target_y = viewport.height - px(28.0) - scaled_h * 0.5;
@@ -321,6 +364,7 @@ impl Render for DesktopCanvas {
 
                 self.about_view.update(cx, |view, _| {
                     view.scale = scale;
+                    view.maximized = self.about_maximized;
                 });
 
                 this.child(

@@ -3,26 +3,34 @@ use gpui::*;
 
 #[derive(IntoElement)]
 pub struct MasterWindow {
-    title: SharedString,
     width: Pixels,
     height: Pixels,
     scale: f32,
+    sidebar_open: bool,
+    sidebar_width: Pixels,
+    sidebar_content: Option<AnyElement>,
     content: AnyElement,
     on_close: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
     on_minimize: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
+    on_maximize: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
+    on_toggle_sidebar: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
     on_drag_start: Option<Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>>,
 }
 
 impl MasterWindow {
-    pub fn new(title: impl Into<SharedString>, content: impl IntoElement) -> Self {
+    pub fn new(content: impl IntoElement) -> Self {
         Self {
-            title: title.into(),
             width: px(400.0),
             height: px(300.0),
             scale: 1.0,
+            sidebar_open: true,
+            sidebar_width: px(190.0),
+            sidebar_content: None,
             content: content.into_any_element(),
             on_close: None,
             on_minimize: None,
+            on_maximize: None,
+            on_toggle_sidebar: None,
             on_drag_start: None,
         }
     }
@@ -32,8 +40,20 @@ impl MasterWindow {
         self.height = height;
         self
     }
+
     pub fn scale(mut self, scale: f32) -> Self {
         self.scale = scale.clamp(0.05, 1.0);
+        self
+    }
+
+    pub fn sidebar(mut self, open: bool, content: impl IntoElement) -> Self {
+        self.sidebar_open = open;
+        self.sidebar_content = Some(content.into_any_element());
+        self
+    }
+
+    pub fn sidebar_width(mut self, width: Pixels) -> Self {
+        self.sidebar_width = width;
         self
     }
 
@@ -53,6 +73,22 @@ impl MasterWindow {
         self
     }
 
+    pub fn on_maximize(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_maximize = Some(Box::new(handler));
+        self
+    }
+
+    pub fn on_toggle_sidebar(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_toggle_sidebar = Some(Box::new(handler));
+        self
+    }
+
     pub fn on_drag_start(
         mut self,
         handler: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
@@ -63,102 +99,190 @@ impl MasterWindow {
 }
 
 impl RenderOnce for MasterWindow {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let s = self.scale;
+        let viewport = window.viewport_size();
+        // Scales controls up on 1440p/4K displays while keeping a comfortable baseline at 1080p
+        let res_scale = (viewport.height / px(1080.0)).clamp(1.0, 1.5);
+        let ui_s = s * res_scale;
+
+        let frame_color = rgb(0x8f4a09);
+        let content_bg = rgba(0x18181bd1);
+        let border_thickness = px(2.0) * s;
+
+        // Explicit comfortable button hit targets (~26x22px at 1080p, ~35x30px at 1440p)
+        let btn_w = px(26.0) * ui_s;
+        let btn_h = px(22.0) * ui_s;
+        let btn_text = px(14.0) * ui_s;
+        let top_clearance = px(36.0) * ui_s;
+
         div()
+            .relative()
             .flex()
-            .flex_col()
+            .flex_row()
             .w(self.width * s)
             .h(self.height * s)
-            .bg(rgba(0x18181bd1))
-            .border_1()
-            .border_color(rgb(0x8f4a09))
+            .bg(frame_color)
+            .p(border_thickness)
             .rounded_md()
             .shadow_lg()
             .overflow_hidden()
-            // Custom Title Bar
+            // 1. Hidable Left Sidebar
+            .when(self.sidebar_open, |root| {
+                root.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w(self.sidebar_width * s)
+                        .h_full()
+                        .bg(frame_color)
+                        .pr(border_thickness)
+                        // Matches larger button height so sidebar items never collide
+                        .child(div().h(top_clearance))
+                        .child(
+                            div()
+                                .flex_1()
+                                .w_full()
+                                .px(px(6.0) * s)
+                                .pb(px(6.0) * s)
+                                .text_color(rgb(0xffffff))
+                                .overflow_hidden()
+                                .children(self.sidebar_content),
+                        ),
+                )
+            })
+            // 2. Main Content View
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .h(px(32.0) * s)
-                    .px(px(12.0) * s)
-                    .bg(rgba(0x242429e0))
-                    .border_b_1()
-                    .border_color(rgb(0x8f4a09))
-                    .cursor_grab()
-                    .when_some(self.on_drag_start, |this, handler| {
-                        this.on_mouse_down(MouseButton::Left, move |ev, win, cx| {
-                            handler(ev, win, cx);
-                        })
-                    })
-                    // Left-side Window Controls Container
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0) * s)
-                            .w(px(56.0) * s)
-                            .text_size(px(13.0) * s)
-                            // Close Button (far left)
-                            .child(
-                                div()
-                                    .id("close-btn")
-                                    .px(px(8.0) * s)
-                                    .py(px(2.0) * s)
-                                    .rounded_sm()
-                                    .text_color(rgb(0xcccccc))
-                                    .hover(|st| st.bg(rgb(0xc42b1c)).text_color(rgb(0xffffff)))
-                                    .cursor_pointer()
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation();
-                                    })
-                                    .when_some(self.on_close, |this, handler| {
-                                        this.on_click(move |ev, win, cx| handler(ev, win, cx))
-                                    })
-                                    .child("✕"),
-                            )
-                            // Minimize Button (next to close)
-                            .child(
-                                div()
-                                    .id("minimize-btn")
-                                    .px(px(8.0) * s)
-                                    .py(px(2.0) * s)
-                                    .rounded_sm()
-                                    .text_color(rgb(0xcccccc))
-                                    .hover(|st| st.bg(rgb(0x8f4a09)).text_color(rgb(0xffffff)))
-                                    .cursor_pointer()
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation();
-                                    })
-                                    .when_some(self.on_minimize, |this, handler| {
-                                        this.on_click(move |ev, win, cx| handler(ev, win, cx))
-                                    })
-                                    .child("−"),
-                            ),
-                    )
-                    // Window Title (to the right of controls)
-                    .child(
-                        div()
-                            .text_size(px(14.0) * s)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(0xffffff))
-                            .child(self.title),
-                    )
-                    .child(div().w(px(56.0) * s)),
-            )
-            .child(
-                div()
+                    .relative()
                     .flex()
                     .flex_col()
                     .flex_1()
+                    .h_full()
+                    .bg(content_bg)
+                    .rounded(px(4.0) * s)
+                    .when(!self.sidebar_open, |main| main.pt(top_clearance))
                     .items_center()
                     .justify_center()
                     .text_center()
                     .p(px(16.0) * s)
                     .text_color(rgb(0xeeeeee))
+                    .overflow_hidden()
                     .child(self.content),
+            )
+            // 3. Invisible Top Drag Sensor (tall enough to match the larger controls)
+            .child(
+                div()
+                    .id("top-drag-sensor")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(28.0) * ui_s)
+                    .cursor_grab()
+                    .when_some(self.on_drag_start, |this, handler| {
+                        this.on_mouse_down(MouseButton::Left, move |ev, win, cx| {
+                            handler(ev, win, cx);
+                        })
+                    }),
+            )
+            // 4. Upper-Left Window Controls
+            .child(
+                div()
+                    .absolute()
+                    .top(px(6.0) * ui_s)
+                    .left(px(8.0) * ui_s)
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0) * ui_s)
+                    .text_size(btn_text)
+                    // Close Button
+                    .child(
+                        div()
+                            .id("close-btn")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(btn_w)
+                            .h(btn_h)
+                            .rounded_sm()
+                            .text_color(rgb(0xeeeeee))
+                            .hover(|st| st.bg(rgb(0xc42b1c)).text_color(rgb(0xffffff)))
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .when_some(self.on_close, |this, handler| {
+                                this.on_click(move |ev, win, cx| handler(ev, win, cx))
+                            })
+                            .child("✕"),
+                    )
+                    // Minimize Button
+                    .child(
+                        div()
+                            .id("minimize-btn")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(btn_w)
+                            .h(btn_h)
+                            .rounded_sm()
+                            .text_color(rgb(0xeeeeee))
+                            .hover(|st| st.bg(rgba(0x00000044)).text_color(rgb(0xffffff)))
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .when_some(self.on_minimize, |this, handler| {
+                                this.on_click(move |ev, win, cx| handler(ev, win, cx))
+                            })
+                            .child("−"),
+                    )
+                    // Maximize Button
+                    .child(
+                        div()
+                            .id("maximize-btn")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(btn_w)
+                            .h(btn_h)
+                            .rounded_sm()
+                            .text_color(rgb(0xeeeeee))
+                            .hover(|st| st.bg(rgba(0x00000044)).text_color(rgb(0xffffff)))
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .when_some(self.on_maximize, |this, handler| {
+                                this.on_click(move |ev, win, cx| handler(ev, win, cx))
+                            })
+                            .child("+"),
+                    )
+                    // Sidebar Toggle Button
+                    .child(
+                        div()
+                            .id("sidebar-toggle-btn")
+                            .ml(px(4.0) * ui_s)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(btn_w)
+                            .h(btn_h)
+                            .rounded_sm()
+                            .hover(|st| st.bg(rgba(0x00000044)))
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .when_some(self.on_toggle_sidebar, |this, handler| {
+                                this.on_click(move |ev, win, cx| handler(ev, win, cx))
+                            })
+                            // Crisp vector sidebar icon
+                            .child(
+                                div()
+                                    .w(px(14.0) * ui_s)
+                                    .h(px(11.0) * ui_s)
+                                    .border_1()
+                                    .border_color(rgb(0xeeeeee))
+                                    .rounded(px(2.0) * ui_s)
+                                    .flex()
+                                    .flex_row()
+                                    .child(div().w(px(4.0) * ui_s).h_full().bg(rgb(0xeeeeee))),
+                            ),
+                    ),
             )
     }
 }
