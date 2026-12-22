@@ -2,6 +2,7 @@ mod about;
 mod desktop;
 mod dock;
 mod master_window;
+mod start_menu;
 
 use desktop::DesktopCanvas;
 use gpui::{App, QuitMode, WindowBounds, WindowDecorations, WindowOptions, actions, prelude::*};
