@@ -3,6 +3,7 @@ use gpui::*;
 
 #[derive(IntoElement)]
 pub struct MasterWindow {
+    id: ElementId,
     width: Pixels,
     height: Pixels,
     scale: f32,
@@ -20,6 +21,7 @@ pub struct MasterWindow {
 impl MasterWindow {
     pub fn new(content: impl IntoElement) -> Self {
         Self {
+            id: ElementId::Name("master-window".into()),
             width: px(400.0),
             height: px(300.0),
             scale: 1.0,
@@ -99,7 +101,7 @@ impl MasterWindow {
 }
 
 impl RenderOnce for MasterWindow {
-    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let s = self.scale;
         let viewport = window.viewport_size();
         // Scales controls up on 1440p/4K displays while keeping a comfortable baseline at 1080p
@@ -108,13 +110,52 @@ impl RenderOnce for MasterWindow {
 
         let frame_color = rgb(0x8f4a09);
         let content_bg = rgba(0x18181bd1);
-        let border_thickness = px(2.0) * s;
+        let border_thickness = px(4.0) * s;
 
         // Explicit comfortable button hit targets (~26x22px at 1080p, ~35x30px at 1440p)
         let btn_w = px(26.0) * ui_s;
         let btn_h = px(22.0) * ui_s;
         let btn_text = px(14.0) * ui_s;
         let top_clearance = px(36.0) * ui_s;
+
+        #[derive(Clone)]
+        struct SidebarAnimState {
+            anim: f32,
+            last_frame: Option<std::time::Instant>,
+        }
+
+        let anim_state = window.use_keyed_state((self.id.clone(), "sidebar-anim"), cx, |_, _| {
+            SidebarAnimState {
+                anim: if self.sidebar_open { 1.0 } else { 0.0 },
+                last_frame: None,
+            }
+        });
+
+        let eased = anim_state.update(cx, |state, _| {
+            let target = if self.sidebar_open { 1.0 } else { 0.0 };
+            if (state.anim - target).abs() > 0.001 {
+                let now = std::time::Instant::now();
+                let dt = state
+                    .last_frame
+                    .map(|prev| now.duration_since(prev).as_secs_f32())
+                    .unwrap_or(0.016)
+                    .min(0.05);
+                state.last_frame = Some(now);
+
+                let speed = 1.0 / 0.18; // 180ms transition
+                if target > state.anim {
+                    state.anim = (state.anim + dt * speed).min(1.0);
+                } else {
+                    state.anim = (state.anim - dt * speed).max(0.0);
+                }
+                window.request_animation_frame();
+            } else {
+                state.anim = target;
+                state.last_frame = None;
+            }
+            // Cubic ease-out
+            1.0 - (1.0 - state.anim).powi(3)
+        });
 
         div()
             .relative()
@@ -128,26 +169,28 @@ impl RenderOnce for MasterWindow {
             .shadow_lg()
             .overflow_hidden()
             // 1. Hidable Left Sidebar
-            .when(self.sidebar_open, |root| {
-                root.child(
+            .when_some(self.sidebar_content, |this, sidebar_content| {
+                if eased <= 0.001 {
+                    return this;
+                }
+
+                this.child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .w(self.sidebar_width * s)
+                        .w(self.sidebar_width * eased)
                         .h_full()
-                        .bg(frame_color)
-                        .pr(border_thickness)
-                        // Matches larger button height so sidebar items never collide
-                        .child(div().h(top_clearance))
+                        .overflow_hidden()
+                        .flex_shrink_0()
                         .child(
                             div()
-                                .flex_1()
-                                .w_full()
-                                .px(px(6.0) * s)
-                                .pb(px(6.0) * s)
-                                .text_color(rgb(0xffffff))
-                                .overflow_hidden()
-                                .children(self.sidebar_content),
+                                .w(self.sidebar_width)
+                                .h_full()
+                                .flex()
+                                .flex_col()
+                                .pt(top_clearance)
+                                .px(px(10.0) * self.scale)
+                                .pb(px(10.0) * self.scale)
+                                .opacity(eased)
+                                .child(sidebar_content),
                         ),
                 )
             })

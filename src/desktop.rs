@@ -133,6 +133,13 @@ impl DesktopCanvas {
             dock: Dock::new(),
         }
     }
+    fn center_about(&mut self, viewport: Size<Pixels>, bar_height: Pixels) {
+        let about_size = AboutView::default_size(viewport);
+        let center_x = ((viewport.width - about_size.width) / 2.0).max(px(0.0));
+        let center_y = (((viewport.height - bar_height - about_size.height) / 2.0) + bar_height)
+            .max(bar_height);
+        self.about_pos = point(center_x, center_y);
+    }
 
     fn format_now() -> String {
         Local::now().format("%a %b %d  %-I:%M %p").to_string()
@@ -147,14 +154,6 @@ impl DesktopCanvas {
             (viewport.width * 0.45).clamp(px(520.0), px(960.0)),
             (viewport.height * 0.55).clamp(px(420.0), px(760.0)),
         )
-    }
-
-    fn about_current_size(&self, viewport: Size<Pixels>, bar_height: Pixels) -> Size<Pixels> {
-        if self.about_maximized {
-            size(viewport.width, viewport.height - bar_height)
-        } else {
-            Self::about_normal_size(viewport)
-        }
     }
 
     fn render_menu_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -229,9 +228,9 @@ impl DesktopCanvas {
 }
 impl Render for DesktopCanvas {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let bar_height = Self::bar_height(window);
         let viewport = window.viewport_size();
-        let about_size = self.about_current_size(viewport, bar_height);
+        let bar_height = (viewport.height * 0.022).clamp(px(26.0), px(40.0));
+        let about_size = AboutView::default_size(viewport);
 
         // Sync running state and collect open window bounds for dock intellihide
         self.dock.set_running(AppId::About, self.show_about);
@@ -275,11 +274,8 @@ impl Render for DesktopCanvas {
             move |this, action, _window, cx| {
                 match action {
                     StartMenuAction::OpenAbout => {
-                        this.about_pos = point(
-                            (viewport.width - px(360.0)) * 0.5,
-                            (viewport.height - px(220.0)) * 0.5,
-                        );
                         if !this.show_about {
+                            this.center_about(viewport, bar_height);
                             this.about_min_anim = 1.0; // Animate in from dock
                             this.about_last_frame = None;
                         }
@@ -382,11 +378,12 @@ impl Render for DesktopCanvas {
                     viewport,
                     &open_window_rects,
                     cx,
-                    |app_id, this, _window, cx| {
+                    move |app_id, this, _window, cx| {
                         this.dock.trigger_click(app_id);
                         match app_id {
                             AppId::About => {
                                 if !this.show_about {
+                                    this.center_about(viewport, bar_height);
                                     this.show_about = true;
                                     this.about_minimized = false;
                                     this.about_min_anim = 1.0;
