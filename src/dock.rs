@@ -210,6 +210,10 @@ impl Dock {
     ) -> impl IntoElement {
         let allow_tooltip = self.progress > 0.95;
 
+        // Dark mode layered palette (matches MasterWindow, AboutView, & StartMenu)
+        let dock_bg = rgba(0x1d1f24eb); // Frosted mid-slate dock pill
+        let border_color = rgb(0x2e323b); // Subtle slate border & divider
+
         // Left side: all pinned apps
         let pinned_apps: Vec<DockApp> = self.apps.iter().filter(|a| a.is_pinned).cloned().collect();
 
@@ -223,7 +227,6 @@ impl Dock {
 
         let show_divider = !pinned_apps.is_empty() && !running_unpinned_apps.is_empty();
 
-        // Build icon elements eagerly so `cx` is not captured inside `.map()` closures
         let mut pinned_elements = Vec::with_capacity(pinned_apps.len());
         for app in pinned_apps {
             let is_hovered = allow_tooltip && self.hovered_app.as_ref() == Some(&app.id);
@@ -250,7 +253,6 @@ impl Dock {
 
         // Cubic ease-out curve for smooth deceleration
         let eased = 1.0 - (1.0 - self.progress).powi(3);
-        // Slide from -95px (completely below bottom edge) to +12px (resting position)
         let current_mb = -95.0 + (12.0 - (-95.0)) * eased;
 
         let hover_zone_height = if self.edge_hovered || self.progress > 0.05 {
@@ -259,7 +261,6 @@ impl Dock {
             px(40.0)
         };
 
-        // Single outer hover zone anchored to the bottom of the screen
         div()
             .id("dock-zone")
             .absolute()
@@ -283,9 +284,10 @@ impl Dock {
                         .px(px(12.0))
                         .py(px(8.0))
                         .rounded(px(18.0))
-                        .bg(rgba(0x1e1e1ecc))
-                        .border_2()
-                        .border_color(rgb(0x8f4a09))
+                        .bg(dock_bg)
+                        .border_3()
+                        .border_color(border_color)
+                        .shadow_lg()
                         .flex()
                         .flex_row()
                         .items_end()
@@ -294,19 +296,14 @@ impl Dock {
                         .children(pinned_elements)
                         // Divider (only appears when running unpinned apps exist)
                         .when(show_divider, |dock| {
-                            dock.child(
-                                div()
-                                    .w(px(1.5))
-                                    .h(px(40.0))
-                                    .mx(px(4.0))
-                                    .bg(rgba(0xffffff44)),
-                            )
+                            dock.child(div().w(px(1.5)).h(px(40.0)).mx(px(4.0)).bg(border_color))
                         })
                         // Right group: Running Unpinned Apps
                         .children(running_elements),
                 )
             })
     }
+
     fn render_dock_icon<V: 'static>(
         app: DockApp,
         is_hovered: bool,
@@ -316,6 +313,13 @@ impl Dock {
     ) -> Stateful<Div> {
         let app_id = app.id.clone();
         let hover_id = app.id.clone();
+
+        // Dark mode layered palette
+        let tile_bg = rgb(0x262930); // Matches left window rail & Start Menu items
+        let tile_hover_bg = rgb(0x363b45); // Matches selected sidebar tab
+        let tile_border = rgb(0x2e323b); // Subtle rim at rest
+        let tile_hover_border = rgb(0x4a505e); // Crisp slate highlight when zoomed
+        let text_white = rgb(0xffffff);
 
         let t = 1.0 - (1.0 - app.hover_progress).powi(3);
         let click_dip = (app.click_progress * std::f32::consts::PI).sin();
@@ -331,17 +335,14 @@ impl Dock {
             .w(box_size)
             .h(box_size)
             .rounded(px(12.0))
-            .bg(if is_hovered {
-                rgb(0x46464e)
-            } else {
-                rgb(0x36363c)
-            })
-            .border_2()
+            .bg(if is_hovered { tile_hover_bg } else { tile_bg })
+            .border_3()
             .border_color(if is_hovered {
-                rgb(0xc26a17)
+                tile_hover_border
             } else {
-                rgb(0x8f4a09)
+                tile_border
             })
+            .shadow_md()
             .flex()
             .items_center()
             .justify_center()
@@ -380,11 +381,13 @@ impl Dock {
                         .px(px(10.0))
                         .py(px(4.0))
                         .rounded(px(6.0))
-                        .bg(rgb(0x36363c))
-                        .border_2()
-                        .border_color(rgb(0x8f4a09))
+                        .bg(tile_bg)
+                        .border_1()
+                        .border_color(tile_hover_border)
+                        .shadow_md()
                         .text_xs()
-                        .text_color(rgb(0xf4f4f5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(text_white)
                         .whitespace_nowrap()
                         .child(app.description),
                 )
@@ -410,7 +413,7 @@ impl Dock {
                     .w(px(5.0))
                     .h(px(5.0))
                     .rounded_full()
-                    .when(app.is_running, |dot| dot.bg(rgb(0xf4f4f5))),
+                    .when(app.is_running, |dot| dot.bg(text_white)),
             )
     }
 }

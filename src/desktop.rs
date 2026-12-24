@@ -3,8 +3,8 @@ use crate::dock::{AppId, Dock};
 use crate::start_menu::{StartMenu, StartMenuAction, StartMenuHost};
 use chrono::Local;
 use gpui::{
-    Bounds, Context, Entity, MouseButton, ObjectFit, Pixels, Point, Render, Size, Window, deferred,
-    div, img, point, prelude::*, px, rgb, rgba, size,
+    Bounds, Context, Entity, FontWeight, MouseButton, ObjectFit, Pixels, Point, Render, Size,
+    Window, deferred, div, img, point, prelude::*, px, rgb, rgba, size,
 };
 use std::{path::PathBuf, time::Duration, time::Instant};
 
@@ -82,24 +82,10 @@ impl DesktopCanvas {
                         cx.notify();
                     });
                 },
-                move |is_maximized, window, cx| {
-                    let viewport = window.viewport_size();
-                    let bar_height = Self::bar_height(window);
+                move |is_maximized, _window, cx| {
                     max_entity.update(cx, |desktop, cx| {
                         desktop.about_maximized = is_maximized;
                         desktop.dragging_offset = None;
-                        if is_maximized {
-                            desktop.about_prev_pos = Some(desktop.about_pos);
-                            desktop.about_pos = point(px(0.0), bar_height);
-                        } else if let Some(prev) = desktop.about_prev_pos.take() {
-                            desktop.about_pos = prev;
-                        } else {
-                            let win_size = Self::about_normal_size(viewport);
-                            desktop.about_pos = point(
-                                (viewport.width - win_size.width) * 0.5,
-                                ((viewport.height - win_size.height) * 0.5).max(bar_height),
-                            );
-                        }
                         cx.notify();
                     });
                 },
@@ -149,28 +135,27 @@ impl DesktopCanvas {
         (window.viewport_size().height * 0.022).clamp(px(26.0), px(40.0))
     }
 
-    fn about_normal_size(viewport: Size<Pixels>) -> Size<Pixels> {
-        size(
-            (viewport.width * 0.45).clamp(px(520.0), px(960.0)),
-            (viewport.height * 0.55).clamp(px(420.0), px(760.0)),
-        )
-    }
-
     fn render_menu_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bar_height = Self::bar_height(window);
         let menu_open = self.start_menu.is_open;
+
+        let bar_bg = rgba(0x1d1f24eb);
+        let border_color = rgb(0x2e323b);
+        let active_bg = rgb(0x363b45);
+        let text_white = rgb(0xffffff);
+
         div()
             .w_full()
             .h(bar_height)
             .px(px(12.0))
-            .bg(rgba(0x18181bcc))
-            .border_b_1()
-            .border_color(rgb(0x8f4a09))
+            .bg(bar_bg)
+            .border_b_2()
+            .border_color(border_color)
             .flex()
             .items_center()
             .justify_between()
             .text_xs()
-            .text_color(rgb(0xf4f4f5))
+            .text_color(text_white)
             .child(
                 div()
                     .flex()
@@ -184,12 +169,14 @@ impl DesktopCanvas {
                             .h_full()
                             .flex()
                             .items_center()
+                            .font_weight(FontWeight::BOLD)
+                            .cursor_pointer()
                             .bg(if menu_open {
-                                rgb(0x8f4a09)
+                                active_bg
                             } else {
                                 rgba(0x00000000)
                             })
-                            .hover(|s| s.bg(rgb(0x8f4a09)))
+                            .hover(|s| s.bg(active_bg))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _ev, _window, cx| {
@@ -212,6 +199,7 @@ impl DesktopCanvas {
                     .py(px(2.0))
                     .text_size(px(18.0))
                     .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(text_white)
                     .child(self.current_time.clone()),
             )
     }
@@ -221,6 +209,7 @@ impl DesktopCanvas {
             .px(px(8.0))
             .py(px(2.0))
             .rounded(px(4.0))
+            .text_color(rgb(0xffffff))
             .cursor_pointer()
             .hover(|style| style.bg(rgba(0xffffff1a)))
             .child(label)
@@ -230,16 +219,28 @@ impl Render for DesktopCanvas {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
         let bar_height = (viewport.height * 0.022).clamp(px(26.0), px(40.0));
-        let about_size = AboutView::default_size(viewport);
+        let about_size = if self.about_maximized {
+            size(viewport.width, viewport.height - bar_height)
+        } else {
+            AboutView::default_size(viewport)
+        };
 
         // Sync running state and collect open window bounds for dock intellihide
         self.dock.set_running(AppId::About, self.show_about);
         let mut open_window_rects = Vec::new();
         if self.show_about && !self.about_minimized {
-            open_window_rects.push(Bounds {
-                origin: self.about_pos,
-                size: about_size,
-            });
+            let rect = if self.about_maximized {
+                Bounds {
+                    origin: point(px(0.0), bar_height),
+                    size: size(viewport.width, viewport.height - bar_height),
+                }
+            } else {
+                Bounds {
+                    origin: self.about_pos,
+                    size: about_size,
+                }
+            };
+            open_window_rects.push(rect);
         }
         let target = if self.about_minimized { 1.0 } else { 0.0 };
         if (self.about_min_anim - target).abs() > 0.001 {
@@ -288,11 +289,13 @@ impl Render for DesktopCanvas {
                     StartMenuAction::OpenSettings => {
                         // Wire Settings window here when ready
                     }
+                    StartMenuAction::ShutdownSystem => {
+                        StartMenu::trigger_system_shutdown();
+                    }
                     StartMenuAction::QuitShell => {
                         cx.quit();
                     }
                 }
-                cx.notify();
             },
         );
 
@@ -359,6 +362,7 @@ impl Render for DesktopCanvas {
                 let cur_y = self.about_pos.y + (dock_target_y - self.about_pos.y) * eased;
 
                 self.about_view.update(cx, |view, _| {
+                    view.origin = self.about_pos;
                     view.scale = scale;
                     view.maximized = self.about_maximized;
                 });

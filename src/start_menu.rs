@@ -1,19 +1,19 @@
-use gpui::{
-    Context, Deferred, Div, MouseButton, Pixels, Size, Window, deferred, div, prelude::*, px, rgb,
-    rgba,
-};
+use gpui::prelude::FluentBuilder;
+use gpui::*;
+use std::process::Command;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartMenuAction {
+    OpenAbout,
+    OpenBrowser,
+    OpenSettings,
+    ShutdownSystem,
+    QuitShell,
+}
 
 pub trait StartMenuHost: Sized + 'static {
     fn close_start_menu(&mut self, cx: &mut Context<Self>);
     fn set_start_menu_category(&mut self, index: usize, cx: &mut Context<Self>);
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StartMenuAction {
-    OpenBrowser,
-    OpenSettings,
-    OpenAbout,
-    QuitShell,
 }
 
 pub struct StartMenu {
@@ -37,213 +37,235 @@ impl StartMenu {
         self.is_open = false;
     }
 
-    pub fn render<V: StartMenuHost>(
+    /// Triggers a clean Windows system shutdown when requested.
+    pub fn trigger_system_shutdown() {
+        #[cfg(target_os = "windows")]
+        {
+            let _ = Command::new("shutdown").args(["/s", "/t", "0"]).spawn();
+        }
+    }
+
+    pub fn render<T: StartMenuHost>(
         &self,
-        anchor_x: Pixels,
+        _anchor_x: Pixels,
         bar_height: Pixels,
         viewport: Size<Pixels>,
-        cx: &mut Context<V>,
-        on_action: impl Fn(&mut V, StartMenuAction, &mut Window, &mut Context<V>) + 'static,
-    ) -> Option<Deferred> {
+        cx: &mut Context<T>,
+        on_action: impl Fn(&mut T, StartMenuAction, &mut Window, &mut App) + Clone + 'static,
+    ) -> Option<AnyElement> {
         if !self.is_open {
             return None;
         }
 
-        let menu_w = (viewport.width * 0.28).clamp(px(440.0), px(680.0));
-        let menu_h = (viewport.height * 0.48).clamp(px(380.0), px(620.0));
-        let sidebar_w = (menu_w * 0.34).clamp(px(150.0), px(220.0));
+        let res_scale = (viewport.height / px(1080.0)).clamp(0.85, 1.5);
+        let panel_width = (viewport.width * 0.20).clamp(px(260.0), px(520.0)); // 1/5 of screen width
+        let panel_height = (viewport.height - bar_height).max(px(200.0));
 
-        let categories = ["Favorites", "Internet", "System"];
+        // Matches your MasterWindow / AboutView dark palette
+        let panel_bg = rgb(0x1d1f24);
+        let surface_bg = rgb(0x262930);
+        let selected_bg = rgb(0x363b45);
+        let border_color = rgb(0x2e323b);
+        let text_white = rgb(0xffffff);
 
-        let apps: Vec<(&'static str, StartMenuAction)> = match self.selected_category {
-            0 => vec![
+        let categories = ["Applications", "System"];
+        let selected_cat = self.selected_category;
+
+        let items: &[(&str, StartMenuAction)] = match selected_cat {
+            0 => &[
                 ("Browser", StartMenuAction::OpenBrowser),
-                ("Settings", StartMenuAction::OpenSettings),
                 ("About M-Bir", StartMenuAction::OpenAbout),
             ],
-            1 => vec![("Browser", StartMenuAction::OpenBrowser)],
-            2 => vec![
-                ("Settings", StartMenuAction::OpenSettings),
+            _ => &[
+                ("System Settings", StartMenuAction::OpenSettings),
                 ("About M-Bir", StartMenuAction::OpenAbout),
             ],
-            _ => vec![],
         };
 
-        let on_action_quit = std::rc::Rc::new(on_action);
-        let on_action_items = on_action_quit.clone();
+        let on_action_items = on_action.clone();
+        let on_action_shutdown = on_action.clone();
+        let on_action_quit = on_action;
 
-        Some(
-            deferred(
+        let overlay = div()
+            .id("start-menu-overlay")
+            .absolute()
+            .inset_0()
+            .size_full()
+            // Click anywhere outside the left panel to close
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|host, _ev, _window, cx| {
+                    host.close_start_menu(cx);
+                }),
+            )
+            // Full-Height Left Panel (1/5 screen width)
+            .child(
                 div()
-                    .id("start-menu-overlay")
+                    .id("start-menu-panel")
                     .absolute()
-                    .inset_0()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this: &mut V, _ev, _window, cx| {
-                            this.close_start_menu(cx);
-                        }),
-                    )
+                    .left_0()
+                    .top(bar_height)
+                    .w(panel_width)
+                    .h(panel_height)
+                    .bg(panel_bg)
+                    .border_r_2()
+                    .border_color(border_color)
+                    .shadow_lg()
+                    .p(px(16.0) * res_scale)
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .text_color(text_white)
+                    // Prevent clicks inside the panel from closing it via backdrop
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    // TOP SECTION: Header, Category Pills & App List
                     .child(
                         div()
-                            .id("start-menu-panel")
-                            .absolute()
-                            .left(anchor_x)
-                            .top(bar_height + px(2.0))
-                            .w(menu_w)
-                            .h(menu_h)
-                            .bg(rgba(0x28282ef2))
-                            .border_2()
-                            .border_color(rgb(0x8f4a09))
-                            .rounded(px(8.0))
-                            .shadow_lg()
                             .flex()
                             .flex_col()
-                            .overflow_hidden()
-                            .on_mouse_down(MouseButton::Left, |_ev, _window, cx| {
-                                cx.stop_propagation();
-                            })
-                            .child(self.render_body(
-                                sidebar_w,
-                                &categories,
-                                &apps,
-                                cx,
-                                on_action_items,
+                            .gap(px(14.0) * res_scale)
+                            // Brand Header
+                            .child(
+                                div()
+                                    .pb(px(10.0) * res_scale)
+                                    .border_b_1()
+                                    .border_color(border_color)
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_size(px(20.0) * res_scale)
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(text_white)
+                                            .child("M-Bir"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0) * res_scale)
+                                            .text_color(rgb(0xa1a7b3))
+                                            .child("v0.0.3"),
+                                    ),
+                            )
+                            // Category Selector Row
+                            .child(div().flex().flex_row().gap(px(6.0) * res_scale).children(
+                                categories.iter().enumerate().map(|(idx, label)| {
+                                    let active = idx == selected_cat;
+                                    div()
+                                        .id(("start-cat", idx))
+                                        .flex_1()
+                                        .py(px(7.0) * res_scale)
+                                        .px(px(10.0) * res_scale)
+                                        .rounded(px(6.0) * res_scale)
+                                        .text_center()
+                                        .text_size(px(13.5) * res_scale)
+                                        .text_color(text_white)
+                                        .cursor_pointer()
+                                        .when(active, |d| {
+                                            d.bg(selected_bg).font_weight(FontWeight::SEMIBOLD)
+                                        })
+                                        .when(!active, |d| {
+                                            d.bg(surface_bg).hover(|st| st.bg(selected_bg))
+                                        })
+                                        .on_click(cx.listener(move |host, _ev, _win, cx| {
+                                            host.set_start_menu_category(idx, cx);
+                                        }))
+                                        .child(*label)
+                                }),
                             ))
-                            .child(self.render_footer(cx, on_action_quit)),
+                            // Launchable App / System Items
+                            .child(div().flex().flex_col().gap(px(6.0) * res_scale).children(
+                                items.iter().enumerate().map(|(idx, (label, act))| {
+                                    let action = *act;
+                                    let cb = on_action_items.clone();
+                                    div()
+                                        .id(("start-item", idx))
+                                        .w_full()
+                                        .px(px(12.0) * res_scale)
+                                        .py(px(10.0) * res_scale)
+                                        .rounded(px(6.0) * res_scale)
+                                        .bg(surface_bg)
+                                        .hover(|st| st.bg(selected_bg))
+                                        .cursor_pointer()
+                                        .text_size(px(15.0) * res_scale)
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(text_white)
+                                        .on_click(cx.listener(move |host, _ev, win, cx| {
+                                            host.close_start_menu(cx);
+                                            cb(host, action, win, cx);
+                                        }))
+                                        .child(*label)
+                                }),
+                            )),
+                    )
+                    // BOTTOM SECTION: Two Large Power/Session Buttons
+                    .child(
+                        div()
+                            .pt(px(12.0) * res_scale)
+                            .border_t_1()
+                            .border_color(border_color)
+                            .flex()
+                            .flex_row()
+                            .gap(px(10.0) * res_scale)
+                            // 1. Shutdown System Button
+                            .child(
+                                div()
+                                    .id("start-shutdown-btn")
+                                    .flex_1()
+                                    .py(px(14.0) * res_scale)
+                                    .px(px(10.0) * res_scale)
+                                    .rounded(px(8.0) * res_scale)
+                                    .bg(surface_bg)
+                                    .border_1()
+                                    .border_color(border_color)
+                                    .hover(|st| st.bg(rgb(0xa84a4a))) // Matte terracotta hover
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(14.5) * res_scale)
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(text_white)
+                                    .on_click(cx.listener(move |host, _ev, win, cx| {
+                                        host.close_start_menu(cx);
+                                        on_action_shutdown(
+                                            host,
+                                            StartMenuAction::ShutdownSystem,
+                                            win,
+                                            cx,
+                                        );
+                                    }))
+                                    .child("Shutdown System"),
+                            )
+                            // 2. Quit Mbir Button
+                            .child(
+                                div()
+                                    .id("start-quit-btn")
+                                    .flex_1()
+                                    .py(px(14.0) * res_scale)
+                                    .px(px(10.0) * res_scale)
+                                    .rounded(px(8.0) * res_scale)
+                                    .bg(surface_bg)
+                                    .border_1()
+                                    .border_color(border_color)
+                                    .hover(|st| st.bg(rgb(0x9c7a3c))) // Matte ochre hover
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(16.0) * res_scale)
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(text_white)
+                                    .on_click(cx.listener(move |host, _ev, win, cx| {
+                                        host.close_start_menu(cx);
+                                        on_action_quit(host, StartMenuAction::QuitShell, win, cx);
+                                    }))
+                                    .child("Quit Mbir"),
+                            ),
                     ),
             )
-            .with_priority(10),
-        )
-    }
-
-    fn render_body<V: StartMenuHost>(
-        &self,
-        sidebar_w: Pixels,
-        categories: &[&'static str],
-        apps: &[(&'static str, StartMenuAction)],
-        cx: &mut Context<V>,
-        on_action: std::rc::Rc<
-            impl Fn(&mut V, StartMenuAction, &mut Window, &mut Context<V>) + 'static,
-        >,
-    ) -> Div {
-        div()
-            .flex_1()
-            .flex()
-            .flex_row()
-            .child(
-                div()
-                    .w(sidebar_w)
-                    .h_full()
-                    .bg(rgba(0x1f1f24cc))
-                    .border_r_1()
-                    .border_color(rgba(0x8f4a0966))
-                    .p(px(8.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .children(categories.iter().enumerate().map(|(idx, label)| {
-                        let is_selected = self.selected_category == idx;
-                        div()
-                            .id(("start-cat", idx))
-                            .px(px(10.0))
-                            .py(px(6.0))
-                            .rounded(px(5.0))
-                            .text_size(px(14.0))
-                            .text_color(rgb(0xffffff))
-                            .bg(if is_selected {
-                                rgb(0x8f4a09)
-                            } else {
-                                rgba(0x00000000)
-                            })
-                            .hover(|s| {
-                                if is_selected {
-                                    s
-                                } else {
-                                    s.bg(rgba(0x8f4a0955))
-                                }
-                            })
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this: &mut V, _ev, _window, cx| {
-                                    this.set_start_menu_category(idx, cx);
-                                }),
-                            )
-                            .child(*label)
-                    })),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .h_full()
-                    .p(px(8.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .children(apps.iter().enumerate().map(|(idx, (name, action))| {
-                        let action = action.clone();
-                        let on_action = on_action.clone();
-                        div()
-                            .id(("start-app", idx))
-                            .px(px(10.0))
-                            .py(px(8.0))
-                            .rounded(px(5.0))
-                            .text_size(px(14.0))
-                            .text_color(rgb(0xffffff))
-                            .hover(|s| s.bg(rgb(0x8f4a09)))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this: &mut V, _ev, window, cx| {
-                                    this.close_start_menu(cx);
-                                    on_action(this, action.clone(), window, cx);
-                                }),
-                            )
-                            .child(*name)
-                    })),
-            )
-    }
-
-    fn render_footer<V: StartMenuHost>(
-        &self,
-        cx: &mut Context<V>,
-        on_action: std::rc::Rc<
-            impl Fn(&mut V, StartMenuAction, &mut Window, &mut Context<V>) + 'static,
-        >,
-    ) -> Div {
-        div()
-            .h(px(40.0))
-            .px(px(12.0))
-            .bg(rgba(0x1a1a1fee))
-            .border_t_1()
-            .border_color(rgba(0x8f4a0988))
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(rgba(0xffffff99))
-                    .child("M-Bir Desktop"),
-            )
-            .child(
-                div()
-                    .id("start-menu-quit")
-                    .px(px(10.0))
-                    .py(px(4.0))
-                    .rounded(px(4.0))
-                    .text_size(px(13.0))
-                    .text_color(rgb(0xffffff))
-                    .bg(rgba(0x8f4a0988))
-                    .hover(|s| s.bg(rgb(0xb86214)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this: &mut V, _ev, window, cx| {
-                            this.close_start_menu(cx);
-                            on_action(this, StartMenuAction::QuitShell, window, cx);
-                        }),
-                    )
-                    .child("Shut Down"),
-            )
+            .into_any_element();
+        Some(overlay)
     }
 }
