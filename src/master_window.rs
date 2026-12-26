@@ -304,10 +304,7 @@ impl RenderOnce for MasterWindow {
             .h(cur_h * eff_s)
             .opacity(1.0 - close_eased)
             .bg(sidebar_and_frame_bg)
-            .border_2()
-            .border_color(border_color)
             .rounded(outer_radius)
-            .when(!self.maximized, |d| d.border_2().border_color(border_color))
             .shadow_lg()
             .overflow_hidden()
             // 1. Full-Height Lighter Left Vertical Rail

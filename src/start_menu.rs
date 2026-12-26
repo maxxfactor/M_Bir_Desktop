@@ -89,7 +89,10 @@ impl StartMenu {
         let overlay = div()
             .id("start-menu-overlay")
             .absolute()
-            .inset_0()
+            .top(bar_height)
+            .left_0()
+            .right_0()
+            .bottom_0()
             .size_full()
             // Click anywhere outside the left panel to close
             .on_mouse_down(
@@ -104,7 +107,8 @@ impl StartMenu {
                     .id("start-menu-panel")
                     .absolute()
                     .left_0()
-                    .top(bar_height)
+                    .top_0()
+                    .bottom_0()
                     .w(panel_width)
                     .h(panel_height)
                     .bg(panel_bg)
@@ -266,6 +270,6 @@ impl StartMenu {
                     ),
             )
             .into_any_element();
-        Some(overlay)
+        Some(deferred(overlay).with_priority(10).into_any_element())
     }
 }

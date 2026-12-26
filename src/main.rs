@@ -2,6 +2,8 @@ mod about;
 mod desktop;
 mod dock;
 mod master_window;
+mod msettings;
+mod mweb;
 mod start_menu;
 
 use desktop::DesktopCanvas;
